@@ -13,7 +13,7 @@ ahash = "0.8"
 hashbrown = ">=0.14, <1.0"
 arrow-array = "59.3.0"
 arrow-buffer = "59.3.0"
-arrow-data = "59.3.0"
+arrow-data = "60.2.0"
 arrow-schema = "59.3.0"
 # "extension-module" tells pyo3 we want to build an extension module (skips linking against libpython.so)
 # "abi3-py311" tells pyo3 (and maturin) to build using the stable ABI with minimum Python version 3.11
