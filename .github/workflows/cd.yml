@@ -4,9 +4,46 @@ on:
   release:
     types: [published]
 
+permissions: {}
+
 jobs:
+  verify-release:
+    name: Verify release is on main
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check tagged commit is on main
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+
+          tag_commit="$(git rev-parse --verify "refs/tags/${TAG}^{commit}")"
+          if [[ "$tag_commit" != "$GITHUB_SHA" ]]; then
+            echo "::error::Release tag points at $tag_commit but the run is for $GITHUB_SHA"
+            exit 1
+          fi
+
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
+            echo "::error::Tagged commit $GITHUB_SHA is not on main; only reviewed commits can be released"
+            exit 1
+          fi
+
+          echo "Tagged commit $GITHUB_SHA is on main"
+
+  # Release builds don't use caches or the uktrade setup-toolchain action, which
+  # persists Git credentials and always enables the uv cache.
   build-wheels:
     name: Build wheels on ${{ matrix.os }}
+    needs: [verify-release]
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -24,21 +61,26 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup uv and just toolchain
-        uses: uktrade/actions-data-matching/setup-toolchain@07725fae329c336d38ba49f339c78b3248cf0bc3
         with:
+          persist-credentials: false
+
+      - name: Install uv and Python
+        uses: astral-sh/setup-uv@d31148d669074a8d0a63714ba94f3201e7020bc3 # v8.3.0
+        with:
+          version: "0.13.13"
           python-version: "3.11"
-          install-just: "false"
+          enable-cache: false
 
       - name: Set up Rust
         uses: actions-rust-lang/setup-rust-toolchain@1780873c7b576612439a134613cc4cc74ce5538c # v1.15.2
+        with:
+          cache: false
 
       - name: Set Cargo version from release tag
         uses: ./.github/actions/rust-dynamic-version
 
       - name: Build wheels
-        run: uvx cibuildwheel --output-dir wheelhouse
+        run: uvx --no-cache cibuildwheel==4.3.5 --output-dir wheelhouse
         env:
           CIBW_BUILD: cp311-* cp312-* cp313-* cp314-*
           CIBW_SKIP: pp* *-win32 *i686* *-musllinux*
@@ -54,6 +96,7 @@ jobs:
 
   build-sdist:
     name: Build source distribution
+    needs: [verify-release]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -61,21 +104,26 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup uv and just toolchain
-        uses: uktrade/actions-data-matching/setup-toolchain@07725fae329c336d38ba49f339c78b3248cf0bc3
         with:
+          persist-credentials: false
+
+      - name: Install uv and Python
+        uses: astral-sh/setup-uv@d31148d669074a8d0a63714ba94f3201e7020bc3 # v8.3.0
+        with:
+          version: "0.13.13"
           python-version: "3.11"
-          install-just: "false"
+          enable-cache: false
 
       - name: Set up Rust
         uses: actions-rust-lang/setup-rust-toolchain@1780873c7b576612439a134613cc4cc74ce5538c # v1.15.2
+        with:
+          cache: false
 
       - name: Set Cargo version from release tag
         uses: ./.github/actions/rust-dynamic-version
       
       - name: Build source distribution
-        run: uv build --sdist --out-dir dist
+        run: uv build --no-cache --sdist --out-dir dist
 
       - name: Upload sdist
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
@@ -89,6 +137,7 @@ jobs:
     permissions:
       id-token: write
 
+    # Requires reviewer approval and only allows protected v* tags; see SECURITY_CHECKLIST.md.
     environment: pypi
 
     steps:

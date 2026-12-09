@@ -95,10 +95,28 @@ jobs:
       - name: Build the package
         run: uv build
 
+  test-rust-dynamic-version:
+    uses: ./.github/workflows/test-rust-dynamic-version.yml
+    permissions:
+      contents: read
+
   ci-success:
-    needs: [format-and-lint, test-python, test-os, build-package]
+    if: always()
+    needs: [format-and-lint, test-python, test-os, build-package, test-rust-dynamic-version]
     runs-on: ubuntu-latest
 
     steps:
-      - name: CI Success
-        run: echo "All CI checks passed!"
+      - name: Check all required jobs succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+
+          failed="$(jq -r 'to_entries[] | select(.value.result != "success") | "\(.key): \(.value.result)"' <<< "$NEEDS")"
+          if [[ -n "$failed" ]]; then
+            echo "::error::Required jobs did not succeed:"
+            echo "$failed"
+            exit 1
+          fi
+
+          echo "All CI checks passed!"
