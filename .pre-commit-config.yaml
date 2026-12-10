@@ -22,6 +22,8 @@ repos:
       stages: [pre-commit]
 
 # Mandatory internal hooks
+# Third-party tools are pinned to exact versions. uktrade tools like these may
+# float on a tag because we own them.
 - repo: https://github.com/uktrade/github-standards
   rev: v1.4.1  # update periodically with pre-commit autoupdate
   hooks:
