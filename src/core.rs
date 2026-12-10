@@ -201,14 +201,14 @@ impl Dsu {
     pub fn union_edges(&mut self, src: &ArrayRef, dst: &ArrayRef) -> Result<(), CoreError> {
         self.validate_edges(src, dst)?;
 
-        let src_ids = self.interner.intern_array(src)?;
-        let dst_ids = self.interner.intern_array(dst)?;
+        let ids = self.interner.intern_arrays(&[src, dst])?;
+        let (src_ids, dst_ids) = (&ids[0], &ids[1]);
 
         if self.interner.len() > self.core.len() {
             self.core.grow(self.interner.len());
         }
 
-        self.core.union_edges(&src_ids, &dst_ids)
+        self.core.union_edges(src_ids, dst_ids)
     }
 
     /// Return only components touched by these hypothetical edges, without
@@ -277,7 +277,7 @@ impl Dsu {
             });
         }
 
-        self.interner.intern_array(keys)?;
+        self.interner.intern_arrays(&[keys])?;
         self.core.grow(self.interner.len());
         Ok(())
     }
