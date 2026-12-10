@@ -97,6 +97,12 @@ impl<T: Copy + Eq + std::hash::Hash> PrimitiveKeys<T> {
         Ok(ids)
     }
 
+    /// Forget every key with an id of `len` or more.
+    fn truncate(&mut self, len: usize) {
+        self.keys.truncate(len);
+        self.ids.retain(|&mut id| (id as usize) < len);
+    }
+
     /// Find an existing key's dense ID without inserting it. `ids` stores
     /// indices into `keys`, so the equality check reads the original value.
     fn lookup(&self, value: T) -> Option<u32> {
@@ -185,6 +191,12 @@ macro_rules! primitive_keys {
             fn len(&self) -> usize {
                 match self {
                     $(Keys::$variant(keys) => keys.keys.len(),)+
+                }
+            }
+
+            fn truncate(&mut self, len: usize) {
+                match self {
+                    $(Keys::$variant(keys) => keys.truncate(len),)+
                 }
             }
 
@@ -380,6 +392,25 @@ impl Interner {
         keys.intern(array)
     }
 
+    /// Intern each array in turn with [`Self::intern_array`]. If any array
+    /// fails, keys interned earlier in the batch are forgotten, leaving this
+    /// interner as it was.
+    pub fn intern_arrays(&mut self, arrays: &[&ArrayRef]) -> Result<Vec<Vec<u32>>, CoreError> {
+        let had_keys = self.keys.is_some();
+        let len = self.len();
+        let result: Result<Vec<_>, _> = arrays
+            .iter()
+            .map(|array| self.intern_array(array))
+            .collect();
+        if result.is_err() {
+            match &mut self.keys {
+                Some(keys) if had_keys => keys.truncate(len),
+                _ => self.keys = None,
+            }
+        }
+        result
+    }
+
     /// Resolve both arrays without changing this interner. New keys receive
     /// virtual IDs after all existing IDs, in src-then-dst encounter order.
     pub fn preview_arrays(
@@ -553,5 +584,25 @@ mod tests {
             checked_next_id(u32::MAX as usize + 1),
             Err(CoreError::TooManyKeys)
         );
+    }
+
+    #[test]
+    /// A batch that fails partway through forgets keys interned earlier in it.
+    fn failed_batch_leaves_interner_unchanged() {
+        let mut interner = Interner::new();
+        interner.intern_array(&u32_array(vec![1, 2])).unwrap();
+
+        let other: ArrayRef = Arc::new(Int64Array::from(vec![9_i64]));
+        let result = interner.intern_arrays(&[&u32_array(vec![2, 3, 4]), &other]);
+        assert!(result.is_err());
+        assert_eq!(interner.len(), 2);
+        assert_eq!(
+            interner.keys_array().as_primitive::<UInt32Type>().values(),
+            &[1, 2]
+        );
+
+        // Forgotten keys are not still in the lookup table.
+        let ids = interner.intern_array(&u32_array(vec![3, 1])).unwrap();
+        assert_eq!(ids, vec![2, 0]);
     }
 }
