@@ -108,7 +108,7 @@ impl DSU {
     ///
     /// The result implements the Arrow PyCapsule Interface, so it can be passed
     /// directly to Arrow-compatible consumers such as
-    /// `pl.from_arrow(dsu.components())` or `pa.record_batch(dsu.components())`.
+    /// `pl.DataFrame(dsu.components())` or `pa.record_batch(dsu.components())`.
     pub fn components<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let (key_array, label_array) = self.inner.components();
         components_to_pyobject(py, key_array, label_array)
