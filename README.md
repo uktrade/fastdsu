@@ -40,7 +40,7 @@ dsu.add(batch_3_src)
 # Extract components: zero-copy out, a two-column (key, label) Arrow table
 components = dsu.components()
 pa.record_batch(components)  # consume with PyArrow
-pl.from_arrow(components)  # or Polars, or any Arrow-compatible library
+pl.DataFrame(components)  # or Polars, or any Arrow-compatible library
 ```
 
 Preview a batch before applying it, without modifying the DSU:
@@ -60,7 +60,7 @@ edges = pl.DataFrame({"src": [0, 1, 3, 4], "dst": [1, 2, 4, 5]}).cast(pl.UInt32)
 dsu = DSU()
 dsu.union(edges["src"].to_arrow(), edges["dst"].to_arrow())
 
-components = pl.from_arrow(dsu.components())
+components = pl.DataFrame(dsu.components())
 result = edges.join(components, left_on="src", right_on="key", how="left")
 ```
 

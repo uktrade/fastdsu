@@ -22,14 +22,14 @@ def label_of(components: pl.DataFrame, key: int) -> int:
 def test_empty_components() -> None:
     """A freshly constructed DSU with no edges produces an empty components table."""
     dsu = DSU()
-    assert len(pl.from_arrow(dsu.components())) == 0
+    assert pl.DataFrame(dsu.components()).shape == (0, 2)
 
 
 def test_union_merges_components() -> None:
     """Nodes connected by edges appear in the same component."""
     dsu = DSU()
     dsu.union(*src_dst((0, 1), (1, 2)))
-    components = pl.from_arrow(dsu.components())
+    components = pl.DataFrame(dsu.components())
     assert label_of(components, 0) == label_of(components, 1) == label_of(components, 2)
 
 
@@ -37,7 +37,7 @@ def test_disjoint_components_stay_separate() -> None:
     """Nodes with no path between them remain in distinct components."""
     dsu = DSU()
     dsu.union(*src_dst((0, 1), (2, 3)))
-    components = pl.from_arrow(dsu.components())
+    components = pl.DataFrame(dsu.components())
     assert label_of(components, 0) == label_of(components, 1)
     assert label_of(components, 2) == label_of(components, 3)
     assert label_of(components, 0) != label_of(components, 2)
@@ -48,7 +48,7 @@ def test_union_is_transitive() -> None:
     dsu = DSU()
     dsu.union(*src_dst((0, 1)))
     dsu.union(*src_dst((1, 2)))
-    components = pl.from_arrow(dsu.components())
+    components = pl.DataFrame(dsu.components())
     assert label_of(components, 0) == label_of(components, 1) == label_of(components, 2)
 
 
@@ -56,7 +56,7 @@ def test_sparse_keys() -> None:
     """Arbitrary, non-contiguous keys are supported directly."""
     dsu = DSU()
     dsu.union(*src_dst((5, 1_000_000), (1_000_000, 42)))
-    components = pl.from_arrow(dsu.components())
+    components = pl.DataFrame(dsu.components())
     assert label_of(components, 5) == label_of(components, 1_000_000)
     assert label_of(components, 1_000_000) == label_of(components, 42)
 
@@ -66,7 +66,7 @@ def test_components_include_every_key_seen() -> None:
     dsu = DSU()
     dsu.union(*src_dst((1, 2)))
     dsu.union(*src_dst((100, 100)))
-    components = pl.from_arrow(dsu.components())
+    components = pl.DataFrame(dsu.components())
     assert set(components["key"].to_list()) == {1, 2, 100}
     assert label_of(components, 1) == label_of(components, 2)
     assert label_of(components, 1) != label_of(components, 100)
@@ -77,7 +77,7 @@ def test_add_creates_singleton_components() -> None:
     dsu = DSU()
     dsu.add(pa.array([9, 3, 9], type=pa.uint32()))
     dsu.add(pa.array([3, 9], type=pa.uint32()))
-    components = pl.from_arrow(dsu.components())
+    components = pl.DataFrame(dsu.components())
     assert components["key"].to_list() == [9, 3]
     assert label_of(components, 9) != label_of(components, 3)
 
@@ -87,7 +87,7 @@ def test_added_key_can_be_unioned() -> None:
     dsu = DSU()
     dsu.add(pa.array([0, 2], type=pa.uint32()))
     dsu.union(*src_dst((0, 1)))
-    components = pl.from_arrow(dsu.components())
+    components = pl.DataFrame(dsu.components())
     assert label_of(components, 0) == label_of(components, 1)
     assert label_of(components, 0) != label_of(components, 2)
 
@@ -115,7 +115,7 @@ def test_component_label_is_smallest_signed_key() -> None:
         pa.array([-5, -50], type=pa.int32()),
     )
 
-    components = pl.from_arrow(dsu.components())
+    components = pl.DataFrame(dsu.components())
 
     assert components["key"].to_list() == [100, -5, -50]
     assert components["label"].to_list() == [-50, -50, -50]
@@ -126,7 +126,7 @@ def test_components_first_seen_order() -> None:
     dsu = DSU()
     dsu.union(*src_dst((9, 3)))
     dsu.union(*src_dst((3, 1)))
-    components = pl.from_arrow(dsu.components())
+    components = pl.DataFrame(dsu.components())
 
     assert components["key"].to_list() == [9, 3, 1]
     assert components["label"].to_list() == [1, 1, 1]
@@ -137,7 +137,7 @@ def test_polars_arrays_accepted() -> None:
     df = pl.DataFrame({"src": [0, 1], "dst": [1, 2]}).cast(pl.UInt32)
     dsu = DSU()
     dsu.union(df["src"].to_arrow(), df["dst"].to_arrow())
-    components = pl.from_arrow(dsu.components())
+    components = pl.DataFrame(dsu.components())
     assert label_of(components, 0) == label_of(components, 1) == label_of(components, 2)
 
 
@@ -154,15 +154,15 @@ def test_preview_matches_union() -> None:
     """Preview includes touched components in first-seen key order."""
     dsu = DSU()
     dsu.union(*src_dst((9, 3), (3, 1), (7, 8)))
-    before = pl.from_arrow(dsu.components())
+    before = pl.DataFrame(dsu.components())
     src, dst = src_dst((3, 50), (50, 90), (90, 60))
 
-    preview = pl.from_arrow(dsu.preview_union(src, dst))
+    preview = pl.DataFrame(dsu.preview_union(src, dst))
     # 9 and 1 belong to 3's component; 7 and 8 belong to an untouched one.
     assert preview["key"].to_list() == [9, 3, 1, 50, 90, 60]
 
     dsu.union(src, dst)
-    actual = pl.from_arrow(dsu.components())
+    actual = pl.DataFrame(dsu.components())
     assert preview.equals(actual.filter(pl.col("key").is_in(preview["key"].to_list())))
     assert actual.filter(pl.col("key").is_in([7, 8])).equals(
         before.filter(pl.col("key").is_in([7, 8]))
@@ -207,8 +207,8 @@ def test_preview_noop_and_empty() -> None:
     """A no-op touches its whole component, while empty input touches none."""
     dsu = DSU()
     dsu.union(*src_dst((4, 5), (7, 8)))
-    before = pl.from_arrow(dsu.components())
-    assert pl.from_arrow(dsu.preview_union(*src_dst((5, 5)))).equals(
+    before = pl.DataFrame(dsu.components())
+    assert pl.DataFrame(dsu.preview_union(*src_dst((5, 5)))).equals(
         before.filter(pl.col("key").is_in([4, 5]))
     )
     empty = pa.array([], type=pa.uint32())
@@ -216,7 +216,7 @@ def test_preview_noop_and_empty() -> None:
     assert batch.num_rows == 0
     assert batch.schema.names == ["key", "label"]
     assert batch.schema.field("key").type == pa.uint32()
-    assert before.equals(pl.from_arrow(dsu.components()))
+    assert before.equals(pl.DataFrame(dsu.components()))
 
 
 def test_preview_new_dtype() -> None:
@@ -230,7 +230,7 @@ def test_preview_new_dtype() -> None:
     )
     assert preview.schema.field("label").type == pa.int8()
     assert preview.column("key").to_pylist() == [11, 12]
-    assert len(pl.from_arrow(dsu.components())) == 0
+    assert len(pl.DataFrame(dsu.components())) == 0
     dsu.union(*src_dst((1, 2)))
     assert pa.record_batch(dsu.components()).schema.field("key").type == pa.uint32()
 
@@ -240,12 +240,12 @@ def test_preview_merges_components() -> None:
     dsu = DSU()
     dsu.union(*src_dst((10, 11), (20, 21), (30, 31), (40, 41), (90, 91)))
     src, dst = src_dst((21, 31), (11, 41), (20, 10), (41, 5))
-    preview = pl.from_arrow(dsu.preview_union(src, dst))
+    preview = pl.DataFrame(dsu.preview_union(src, dst))
     # 90 and 91 are connected to each other, but no preview edge touches them.
     assert preview["key"].to_list() == [10, 20, 30, 40, 11, 21, 31, 41, 5]
     assert preview["label"].to_list() == [5] * 9
     dsu.union(src, dst)
-    actual = pl.from_arrow(dsu.components())
+    actual = pl.DataFrame(dsu.components())
     assert preview.equals(actual.filter(pl.col("key").is_in(preview["key"].to_list())))
 
 
@@ -272,7 +272,7 @@ def test_preview_invalid_input() -> None:
     """Rejected previews retain the original keys, labels and key type."""
     dsu = DSU()
     dsu.union(*src_dst((0, 1)))
-    before = pl.from_arrow(dsu.components())
+    before = pl.DataFrame(dsu.components())
     u32 = pa.array([1], type=pa.uint32())
     with pytest.raises(ValueError, match="length"):
         dsu.preview_union(u32, pa.array([2, 3], type=pa.uint32()))
@@ -282,7 +282,7 @@ def test_preview_invalid_input() -> None:
         dsu.preview_union(u32, pa.array([2], type=pa.int64()))
     with pytest.raises(ValueError):
         dsu.preview_union(pa.array(["x"]), pa.array(["y"]))
-    assert before.equals(pl.from_arrow(dsu.components()))
+    assert before.equals(pl.DataFrame(dsu.components()))
 
 
 def test_length_mismatch_raises() -> None:
@@ -303,7 +303,7 @@ def test_many_integer_dtypes_accepted(arrow_type: pa.DataType) -> None:
         pa.array([0, 1], type=arrow_type),
         pa.array([1, 2], type=arrow_type),
     )
-    components = pl.from_arrow(dsu.components())
+    components = pl.DataFrame(dsu.components())
     assert label_of(components, 0) == label_of(components, 1)
     assert label_of(components, 1) == label_of(components, 2)
 
@@ -347,7 +347,7 @@ def test_nulls_raise_for_integer_dtype() -> None:
 
 def test_connected_components_merges_and_separates() -> None:
     """connected_components() unions edges and groups components in one call."""
-    components = pl.from_arrow(connected_components(*src_dst((0, 1), (1, 2), (3, 4))))
+    components = pl.DataFrame(connected_components(*src_dst((0, 1), (1, 2), (3, 4))))
     assert label_of(components, 0) == label_of(components, 1) == label_of(components, 2)
     assert label_of(components, 0) != label_of(components, 3)
 
@@ -355,7 +355,7 @@ def test_connected_components_merges_and_separates() -> None:
 def test_connected_components_empty_input() -> None:
     """connected_components() with empty arrays produces an empty components table."""
     empty = pa.array([], type=pa.uint32())
-    assert len(pl.from_arrow(connected_components(empty, empty))) == 0
+    assert pl.DataFrame(connected_components(empty, empty)).shape == (0, 2)
 
 
 def test_connected_components_raises_on_length_mismatch() -> None:
