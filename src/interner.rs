@@ -75,7 +75,7 @@ impl<T: Copy + Eq + std::hash::Hash> PrimitiveKeys<T> {
     /// # Errors
     ///
     /// Returns [`CoreError::TooManyKeys`] if assigning a new id would
-    /// exceed `u32::MAX` distinct keys.
+    /// exceed 2^32 distinct keys.
     fn intern_slice(&mut self, values: &[T]) -> Result<Vec<u32>, CoreError> {
         // Built as a plain loop rather than `.map(...).collect()` so the hot
         // path only ever moves a bare `u32`, not a `Result<u32, CoreError>`
@@ -95,6 +95,12 @@ impl<T: Copy + Eq + std::hash::Hash> PrimitiveKeys<T> {
             ids.push(id);
         }
         Ok(ids)
+    }
+
+    /// Forget every key with an id of `len` or more.
+    fn truncate(&mut self, len: usize) {
+        self.keys.truncate(len);
+        self.ids.retain(|&mut id| (id as usize) < len);
     }
 
     /// Find an existing key's dense ID without inserting it. `ids` stores
@@ -185,6 +191,12 @@ macro_rules! primitive_keys {
             fn len(&self) -> usize {
                 match self {
                     $(Keys::$variant(keys) => keys.keys.len(),)+
+                }
+            }
+
+            fn truncate(&mut self, len: usize) {
+                match self {
+                    $(Keys::$variant(keys) => keys.truncate(len),)+
                 }
             }
 
@@ -361,9 +373,10 @@ impl Interner {
     /// different (but supported) `DataType` return
     /// [`CoreError::KeyTypeMismatch`]. A `DataType` outside the supported
     /// fixed-width integer set returns [`CoreError::UnsupportedType`].
-    /// Assigning an id beyond `u32::MAX` distinct keys returns
-    /// [`CoreError::TooManyKeys`].
-    pub fn intern_array(&mut self, array: &ArrayRef) -> Result<Vec<u32>, CoreError> {
+    /// Interning more than 2^32 distinct keys returns
+    /// [`CoreError::TooManyKeys`]. On failure, keys interned earlier in the
+    /// array are kept; use [`Self::intern_arrays`] to roll them back.
+    fn intern_array(&mut self, array: &ArrayRef) -> Result<Vec<u32>, CoreError> {
         if self.keys.is_none() {
             let keys = Keys::for_data_type(array.data_type())
                 .ok_or_else(|| CoreError::UnsupportedType(array.data_type().clone()))?;
@@ -378,6 +391,25 @@ impl Interner {
             });
         }
         keys.intern(array)
+    }
+
+    /// Intern each array in turn with [`Self::intern_array`]. If any array
+    /// fails, keys interned earlier in the batch are forgotten, leaving this
+    /// interner as it was.
+    pub fn intern_arrays(&mut self, arrays: &[&ArrayRef]) -> Result<Vec<Vec<u32>>, CoreError> {
+        let had_keys = self.keys.is_some();
+        let len = self.len();
+        let result: Result<Vec<_>, _> = arrays
+            .iter()
+            .map(|array| self.intern_array(array))
+            .collect();
+        if result.is_err() {
+            match &mut self.keys {
+                Some(keys) if had_keys => keys.truncate(len),
+                _ => self.keys = None,
+            }
+        }
+        result
     }
 
     /// Resolve both arrays without changing this interner. New keys receive
@@ -553,5 +585,25 @@ mod tests {
             checked_next_id(u32::MAX as usize + 1),
             Err(CoreError::TooManyKeys)
         );
+    }
+
+    #[test]
+    /// A batch that fails partway through forgets keys interned earlier in it.
+    fn failed_batch_leaves_interner_unchanged() {
+        let mut interner = Interner::new();
+        interner.intern_array(&u32_array(vec![1, 2])).unwrap();
+
+        let other: ArrayRef = Arc::new(Int64Array::from(vec![9_i64]));
+        let result = interner.intern_arrays(&[&u32_array(vec![2, 3, 4]), &other]);
+        assert!(result.is_err());
+        assert_eq!(interner.len(), 2);
+        assert_eq!(
+            interner.keys_array().as_primitive::<UInt32Type>().values(),
+            &[1, 2]
+        );
+
+        // Forgotten keys are not still in the lookup table.
+        let ids = interner.intern_array(&u32_array(vec![3, 1])).unwrap();
+        assert_eq!(ids, vec![2, 0]);
     }
 }
