@@ -75,7 +75,7 @@ impl<T: Copy + Eq + std::hash::Hash> PrimitiveKeys<T> {
     /// # Errors
     ///
     /// Returns [`CoreError::TooManyKeys`] if assigning a new id would
-    /// exceed `u32::MAX` distinct keys.
+    /// exceed 2^32 distinct keys.
     fn intern_slice(&mut self, values: &[T]) -> Result<Vec<u32>, CoreError> {
         // Built as a plain loop rather than `.map(...).collect()` so the hot
         // path only ever moves a bare `u32`, not a `Result<u32, CoreError>`
@@ -373,9 +373,10 @@ impl Interner {
     /// different (but supported) `DataType` return
     /// [`CoreError::KeyTypeMismatch`]. A `DataType` outside the supported
     /// fixed-width integer set returns [`CoreError::UnsupportedType`].
-    /// Assigning an id beyond `u32::MAX` distinct keys returns
-    /// [`CoreError::TooManyKeys`].
-    pub fn intern_array(&mut self, array: &ArrayRef) -> Result<Vec<u32>, CoreError> {
+    /// Interning more than 2^32 distinct keys returns
+    /// [`CoreError::TooManyKeys`]. On failure, keys interned earlier in the
+    /// array are kept; use [`Self::intern_arrays`] to roll them back.
+    fn intern_array(&mut self, array: &ArrayRef) -> Result<Vec<u32>, CoreError> {
         if self.keys.is_none() {
             let keys = Keys::for_data_type(array.data_type())
                 .ok_or_else(|| CoreError::UnsupportedType(array.data_type().clone()))?;

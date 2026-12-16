@@ -35,7 +35,7 @@ impl fmt::Display for CoreError {
                 write!(f, "expected non-nullable array, got {count} null(s)")
             }
             Self::TooManyKeys => {
-                write!(f, "cannot intern more than u32::MAX distinct keys")
+                write!(f, "cannot intern more than 2^32 distinct keys")
             }
         }
     }
