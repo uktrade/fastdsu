@@ -53,6 +53,7 @@ jobs:
         run: just test python
 
   format-and-lint:
+    name: Format and lint
     runs-on: ubuntu-latest
     steps:
       - name: Setup uv and just toolchain
@@ -72,6 +73,7 @@ jobs:
         run: just format
 
   build-package:
+    name: Build package
     runs-on: ubuntu-latest
 
     steps:
@@ -88,6 +90,7 @@ jobs:
         run: uv build
 
   ci-success:
+    name: ci-success
     if: always()
     needs: [format-and-lint, test-python, test-os, build-package]
     runs-on: ubuntu-latest
