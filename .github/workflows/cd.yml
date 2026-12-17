@@ -120,6 +120,7 @@ jobs:
           path: dist/*.tar.gz
 
   deploy-package:
+    name: Publish package to PyPI
     needs: [build-wheels, build-sdist]
     runs-on: ubuntu-latest
     permissions:
