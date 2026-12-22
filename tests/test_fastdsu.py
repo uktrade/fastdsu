@@ -364,3 +364,58 @@ def test_connected_components_raises_on_length_mismatch() -> None:
         connected_components(
             pa.array([0], type=pa.uint32()), pa.array([1, 2], type=pa.uint32())
         )
+
+
+def test_connected_components_polars_in_polars_out() -> None:
+    """Polars Series inputs return a Polars DataFrame."""
+    src = pl.Series([0, 1, 3], dtype=pl.UInt32)
+    dst = pl.Series([1, 2, 4], dtype=pl.UInt32)
+    components = connected_components(src, dst)
+    assert isinstance(components, pl.DataFrame)
+    assert label_of(components, 0) == label_of(components, 2)
+    assert label_of(components, 0) != label_of(components, 3)
+
+
+def test_connected_components_multi_chunk_polars() -> None:
+    """Chunked Polars Series are accepted."""
+    src = pl.concat(
+        [pl.Series([0], dtype=pl.UInt32), pl.Series([1], dtype=pl.UInt32)],
+        rechunk=False,
+    )
+    dst = pl.Series([1, 2], dtype=pl.UInt32)
+    assert src.n_chunks() == 2
+    components = connected_components(src, dst)
+    assert label_of(components, 0) == label_of(components, 2)
+
+
+def test_connected_components_into() -> None:
+    """`into` overrides the output type, including for mixed inputs."""
+    src = pl.Series([0], dtype=pl.UInt32)
+    dst = pa.array([1], type=pa.uint32())
+    assert isinstance(connected_components(src, dst, into=pa.table), pa.Table)
+
+
+def test_connected_components_pyarrow_in_pyarrow_out() -> None:
+    """PyArrow Arrays give a RecordBatch and ChunkedArrays give a Table."""
+    src, dst = src_dst((0, 1))
+    assert isinstance(connected_components(src, dst), pa.RecordBatch)
+    chunked = pa.chunked_array([src]), pa.chunked_array([dst])
+    assert isinstance(connected_components(*chunked), pa.Table)
+
+
+def test_connected_components_raises_on_mixed_inputs() -> None:
+    """Inputs that would infer different output types are ambiguous."""
+    with pytest.raises(TypeError, match="same kind"):
+        connected_components(
+            pl.Series([0], dtype=pl.UInt32), pa.array([1], type=pa.uint32())
+        )
+
+
+def test_dsu_accepts_arrow_streams() -> None:
+    """DSU methods accept stream inputs such as Polars Series and ChunkedArrays."""
+    dsu = DSU()
+    dsu.union(pl.Series([0], dtype=pl.UInt32), pl.Series([1], dtype=pl.UInt32))
+    dsu.add(pa.chunked_array([[5]], type=pa.uint32()))
+    components = pl.DataFrame(dsu.components())
+    assert label_of(components, 0) == label_of(components, 1)
+    assert label_of(components, 5) == 5
