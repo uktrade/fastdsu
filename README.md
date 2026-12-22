@@ -58,7 +58,7 @@ from fastdsu import DSU
 
 edges = pl.DataFrame({"src": [0, 1, 3, 4], "dst": [1, 2, 4, 5]}).cast(pl.UInt32)
 dsu = DSU()
-dsu.union(edges["src"].to_arrow(), edges["dst"].to_arrow())
+dsu.union(edges["src"], edges["dst"])
 
 components = pl.DataFrame(dsu.components())
 result = edges.join(components, left_on="src", right_on="key", how="left")
@@ -72,8 +72,18 @@ For a single batch of edges, `connected_components` skips constructing a `DSU`:
 import pyarrow as pa
 from fastdsu import connected_components
 
-components = connected_components(src, dst)
-pa.record_batch(components)
+components = connected_components(src, dst)  # pa.Array in -> pa.RecordBatch out
+```
+
+The output matches the input library. Polars Series give a `pl.DataFrame`,
+PyArrow Arrays a `pa.RecordBatch`, and PyArrow ChunkedArrays a `pa.Table`.
+Other Arrow-compatible inputs return a table you can pass to any Arrow
+consumer. To choose the output type yourself, pass a constructor that accepts
+Arrow PyCapsule objects with `into=`:
+
+```python
+connected_components(edges["src"], edges["dst"])  # -> pl.DataFrame
+connected_components(edges["src"], edges["dst"], into=pa.table)  # -> pa.Table
 ```
 
 ## Contributing
