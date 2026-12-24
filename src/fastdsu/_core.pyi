@@ -13,10 +13,14 @@ else:
 
 class SupportsArrowArray(Protocol):
     def __arrow_c_array__(
-        self, requested_schema: PyCapsule | None = None
+        self, requested_schema: object | None = None
     ) -> tuple[PyCapsule, PyCapsule]: ...
 
-Edgelist: TypeAlias = SupportsArrowArray
+class SupportsArrowStream(Protocol):
+    # Return typed loosely because producers such as Polars annotate it as `object`.
+    def __arrow_c_stream__(self, requested_schema: object | None = None) -> object: ...
+
+Edgelist: TypeAlias = SupportsArrowArray | SupportsArrowStream
 Components: TypeAlias = SupportsArrowArray
 
 class DSU:

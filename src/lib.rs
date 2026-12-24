@@ -1,11 +1,13 @@
 mod core;
 mod interner;
 
-use arrow_array::RecordBatch;
+use arrow_array::{Array, ArrayRef, RecordBatch, new_empty_array};
 use arrow_schema::{Field, Schema};
+use arrow_select::concat::concat;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3_arrow::{PyArray, PyRecordBatch};
+use pyo3_arrow::PyRecordBatch;
+use pyo3_arrow::input::AnyArray;
 use std::sync::Arc;
 
 use crate::core::{CoreError, Dsu};
@@ -13,6 +15,25 @@ use crate::core::{CoreError, Dsu};
 impl From<CoreError> for PyErr {
     fn from(e: CoreError) -> PyErr {
         PyValueError::new_err(e.to_string())
+    }
+}
+
+/// Materialise an Arrow array or stream as a single array.
+///
+/// Single arrays and single-chunk streams are zero-copy; multi-chunk streams
+/// (e.g. a chunked Polars Series) are concatenated.
+fn to_array(input: AnyArray) -> PyResult<ArrayRef> {
+    let (chunks, field) = match input {
+        AnyArray::Array(array) => return Ok(array.into_inner().0),
+        AnyArray::Stream(stream) => stream.into_chunked_array()?.into_inner(),
+    };
+    match chunks.as_slice() {
+        [] => Ok(new_empty_array(field.data_type())),
+        [chunk] => Ok(chunk.clone()),
+        _ => {
+            let arrays: Vec<&dyn Array> = chunks.iter().map(|c| c.as_ref()).collect();
+            concat(&arrays).map_err(|e| PyValueError::new_err(e.to_string()))
+        }
     }
 }
 
@@ -57,14 +78,15 @@ impl DSU {
 
     /// Union all edges from `src` and `dst`.
     ///
-    /// Both arrays must be non-nullable Arrow arrays of equal length and the
+    /// Both inputs must be non-nullable Arrow arrays (or array streams, such
+    /// as a Polars Series) of equal length and the
     /// same data type. Any fixed-width integer type is accepted (`Int8`
     /// through `UInt64`). Floats, strings, and binary are not yet
     /// supported. The data type of the first array passed to `union()`
     /// fixes the key type for this `DSU`'s lifetime.
-    pub fn union(&mut self, src: PyArray, dst: PyArray) -> PyResult<()> {
-        let (src_array, _) = src.into_inner();
-        let (dst_array, _) = dst.into_inner();
+    pub fn union(&mut self, src: AnyArray, dst: AnyArray) -> PyResult<()> {
+        let src_array = to_array(src)?;
+        let dst_array = to_array(dst)?;
 
         self.inner.union_edges(&src_array, &dst_array)?;
         Ok(())
@@ -79,11 +101,11 @@ impl DSU {
     pub fn preview_union<'py>(
         &self,
         py: Python<'py>,
-        src: PyArray,
-        dst: PyArray,
+        src: AnyArray,
+        dst: AnyArray,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let (src_array, _) = src.into_inner();
-        let (dst_array, _) = dst.into_inner();
+        let src_array = to_array(src)?;
+        let dst_array = to_array(dst)?;
         let (key_array, label_array) = self.inner.preview_union(&src_array, &dst_array)?;
         components_to_pyobject(py, key_array, label_array)
     }
@@ -93,8 +115,8 @@ impl DSU {
     /// The array must be non-nullable and use a fixed-width integer type. Its
     /// data type fixes the key type for this `DSU` if no keys have been seen,
     /// and must otherwise match the established key type.
-    pub fn add(&mut self, keys: PyArray) -> PyResult<()> {
-        let (keys_array, _) = keys.into_inner();
+    pub fn add(&mut self, keys: AnyArray) -> PyResult<()> {
+        let keys_array = to_array(keys)?;
 
         self.inner.add(&keys_array)?;
         Ok(())
@@ -124,11 +146,11 @@ impl DSU {
 #[pyfunction]
 fn connected_components<'py>(
     py: Python<'py>,
-    src: PyArray,
-    dst: PyArray,
+    src: AnyArray,
+    dst: AnyArray,
 ) -> PyResult<Bound<'py, PyAny>> {
-    let (src_array, _) = src.into_inner();
-    let (dst_array, _) = dst.into_inner();
+    let src_array = to_array(src)?;
+    let dst_array = to_array(dst)?;
 
     let mut dsu = Dsu::new();
     dsu.union_edges(&src_array, &dst_array)?;
