@@ -366,11 +366,11 @@ def test_connected_components_raises_on_length_mismatch() -> None:
         )
 
 
-def test_connected_components_polars_in_polars_out() -> None:
-    """Polars Series inputs return a Polars DataFrame."""
+def test_connected_components_polars_inputs() -> None:
+    """Polars Series inputs support explicit conversion."""
     src = pl.Series([0, 1, 3], dtype=pl.UInt32)
     dst = pl.Series([1, 2, 4], dtype=pl.UInt32)
-    components = connected_components(src, dst)
+    components = connected_components(src, dst, into=pl.DataFrame)
     assert isinstance(components, pl.DataFrame)
     assert label_of(components, 0) == label_of(components, 2)
     assert label_of(components, 0) != label_of(components, 3)
@@ -384,7 +384,7 @@ def test_connected_components_multi_chunk_polars() -> None:
     )
     dst = pl.Series([1, 2], dtype=pl.UInt32)
     assert src.n_chunks() == 2
-    components = connected_components(src, dst)
+    components = connected_components(src, dst, into=pl.DataFrame)
     assert label_of(components, 0) == label_of(components, 2)
 
 
@@ -395,20 +395,18 @@ def test_connected_components_into() -> None:
     assert isinstance(connected_components(src, dst, into=pa.table), pa.Table)
 
 
-def test_connected_components_pyarrow_in_pyarrow_out() -> None:
-    """PyArrow Arrays give a RecordBatch and ChunkedArrays give a Table."""
+def test_connected_components_default_output() -> None:
+    """Return Arrow-compatible components for arrays, streams, and mixed inputs."""
     src, dst = src_dst((0, 1))
-    assert isinstance(connected_components(src, dst), pa.RecordBatch)
-    chunked = pa.chunked_array([src]), pa.chunked_array([dst])
-    assert isinstance(connected_components(*chunked), pa.Table)
-
-
-def test_connected_components_raises_on_mixed_inputs() -> None:
-    """Inputs that would infer different output types are ambiguous."""
-    with pytest.raises(TypeError, match="same kind"):
-        connected_components(
-            pl.Series([0], dtype=pl.UInt32), pa.array([1], type=pa.uint32())
-        )
+    for left, right in [
+        (src, dst),
+        (pa.chunked_array([src]), pa.chunked_array([dst])),
+        (pl.Series([0], dtype=pl.UInt32), dst),
+    ]:
+        result = connected_components(left, right)
+        assert hasattr(result, "__arrow_c_array__")
+        assert not isinstance(result, (pa.RecordBatch, pa.Table, pl.DataFrame))
+        assert pl.DataFrame(result).shape == (2, 2)
 
 
 def test_dsu_accepts_arrow_streams() -> None:
